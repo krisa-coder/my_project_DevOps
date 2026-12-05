@@ -80,6 +80,20 @@ Invoke-RestMethod -Uri "http://localhost:3003/stats/overview" -Method Get
 Invoke-RestMethod -Uri "http://localhost:3002/memes/$($meme.id)" -Method Delete -Headers $h
 ```
 
+# Проверка контейнера статистики
+
+# Health-check
+Invoke-RestMethod -Uri "http://localhost:3003/" -Method Get
+
+# Общая статистика
+Invoke-RestMethod -Uri "http://localhost:3003/stats/overview" -Method Get
+
+# Топ мемов
+Invoke-RestMethod -Uri "http://localhost:3003/stats/memes/top" -Method Get
+
+# Последние события (здесь видны события от memes-service)
+Invoke-RestMethod -Uri "http://localhost:3003/events" -Method Get
+
 ## Проверка сохранения данных
 
 1. Создай мем.
