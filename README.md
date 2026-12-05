@@ -1,139 +1,103 @@
-# MemeHub
+# MemeHub — микросервисная платформа мемов
 
-MemeHub — это fullstack-приложение для публикации мемов. 
-Стек: фронтенд на Vanilla JS, API на Node.js/Express, база данных PostgreSQL.
+Fullstack-приложение: фронтенд на Vanilla JS, три микросервиса на Node.js/Express и PostgreSQL 16. Всё запускается одной командой через Docker Compose.
+
+## Сервисы
+
+| Сервис | Порт | Ответственность |
+|--------|------|-----------------|
+| auth-service | 3001 | Регистрация, вход, выдача и проверка JWT |
+| memes-service | 3002 | CRUD мемов, лайки + раздача фронтенда |
+| stats-service | 3003 | Приём событий от memes-service, агрегация статистики |
+| db | 5432 | PostgreSQL 16, данные в volume `db_data` |
+
+Архитектура (C4: Context / Container / Component) описана в [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Запуск
 
-Откройте терминал в VS Code в корневой папке проекта и выполните:
-
-```powershell
-docker compose up --build
-```
-
-Чтобы запустить в фоновом режиме и освободить терминал:
+Из корневой папки проекта:
 
 ```powershell
 docker compose up --build -d
 ```
 
-API будет доступно по адресу: `http://localhost:3000`  
-База данных PostgreSQL работает внутри контейнера на порту `5432`.
+- Сайт (фронтенд): **http://localhost:3002**
+- Auth API: http://localhost:3001
+- Memes API: http://localhost:3002/memes
+- Stats API: http://localhost:3003
 
-## Проверка контейнеров
-
-Убедитесь, что оба сервиса (api и db) запущены и работают:
+## Проверка контейнеров и логов
 
 ```powershell
 docker compose ps
+docker compose logs --tail=20
 ```
 
 ## Остановка
 
-Остановить и удалить контейнеры и сеть, сохранив данные базы в volume:
+Сохранить данные (volume остаётся):
 
 ```powershell
 docker compose down
 ```
 
-Чтобы также удалить данные базы и начать с чистого листа:
+Полная проверка «с нуля» (удаляет данные, init-db.sql выполнится заново):
 
 ```powershell
 docker compose down -v
+docker compose up --build -d
 ```
 
-## API и CRUD-запросы
+## ⚠️ Важный нюанс инициализации БД
 
-Команды ниже используют нативный PowerShell (`Invoke-RestMethod`), что гарантирует корректную работу с JSON в VS Code на Windows без ошибок экранирования кавычек.
-
-### 1. Регистрация пользователя (Create User)
+Скрипт `init-db.sql` монтируется в `/docker-entrypoint-initdb.d/` и выполняется **только при первом создании пустого volume**. Если volume уже существовал, новые таблицы нужно применить вручную (идемпотентно, без потери данных):
 
 ```powershell
+docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d memehub -f /docker-entrypoint-initdb.d/init.sql
+```
+
+## Минимальный сценарий использования (CRUD + статистика)
+
+Готовый скрипт `verify.ps1` выполняет весь сценарий и проверку сохранения данных. Запуск из корня проекта:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\verify.ps1
+```
+
+Вручную (PowerShell):
+
+```powershell
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $body = @{ username = "demo_user"; password = "demo-pass-123" } | ConvertTo-Json
-Invoke-RestMethod -Uri "http://localhost:3000/api/auth/register" -Method Post -Body $body -ContentType "application/json"
+$reg = Invoke-RestMethod -Uri "http://localhost:3001/auth/register" -Method Post -Body $body -ContentType "application/json; charset=utf-8"
+$env:TOKEN = $reg.token
+$h = @{ Authorization = "Bearer $env:TOKEN" }
+$memeBody = @{ title = "Первый мем"; imageUrl = "https://cataas.com/cat"; caption = "Проверка" } | ConvertTo-Json
+$meme = Invoke-RestMethod -Uri "http://localhost:3002/memes" -Method Post -Body $memeBody -ContentType "application/json; charset=utf-8" -Headers $h
+Invoke-RestMethod -Uri "http://localhost:3002/memes" -Method Get
+Invoke-RestMethod -Uri "http://localhost:3002/memes/$($meme.id)/like" -Method Post -Headers $h
+Invoke-RestMethod -Uri "http://localhost:3003/stats/overview" -Method Get
+Invoke-RestMethod -Uri "http://localhost:3002/memes/$($meme.id)" -Method Delete -Headers $h
 ```
 
-### 2. Вход и получение токена (Login)
+## Проверка сохранения данных
 
-```powershell
-$body = @{ username = "demo_user"; password = "demo-pass-123" } | ConvertTo-Json
-$response = Invoke-RestMethod -Uri "http://localhost:3000/api/auth/login" -Method Post -Body $body -ContentType "application/json"
-$env:TOKEN = $response.token
-Write-Host "Токен успешно сохранён в переменной `$env:TOKEN"
+1. Создай мем.
+2. `docker compose down`, затем `docker compose up -d`.
+3. Подожди ~15 секунд и запроси `GET /memes` — мем на месте (volume `db_data`).
+
+## Структура проекта
+
 ```
-
-### 3. Создать мем (Create)
-
-```powershell
-$memeBody = @{ title = "Первый мем"; imageUrl = "https://cataas.com/cat"; caption = "Проверка Docker" } | ConvertTo-Json
-Invoke-RestMethod -Uri "http://localhost:3000/api/memes" -Method Post -Body $memeBody -ContentType "application/json" -Headers @{ Authorization = "Bearer $env:TOKEN" }
-```
-*Запомните `id` созданного мема из ответа (например, `1`), он понадобится далее.*
-
-### 4. Получить список мемов (Read)
-
-```powershell
-Invoke-RestMethod -Uri "http://localhost:3000/api/memes" -Method Get
-```
-
-### 5. Обновить мем (Update)
-*Замените `1` на реальный ID вашего мема:*
-
-```powershell
-$updateBody = @{ title = "Обновлённый мем"; caption = "Новая подпись" } | ConvertTo-Json
-Invoke-RestMethod -Uri "http://localhost:3000/api/memes/1" -Method Put -Body $updateBody -ContentType "application/json" -Headers @{ Authorization = "Bearer $env:TOKEN" }
-```
-
-### 6. Удалить мем (Delete)
-*Замените `1` на реальный ID вашего мема:*
-
-```powershell
-Invoke-RestMethod -Uri "http://localhost:3000/api/memes/1" -Method Delete -Headers @{ Authorization = "Bearer $env:TOKEN" }
-```
-
-> **Примечание:** Операции создания, изменения и удаления требуют JWT-авторизации и прав автора мема.
-
-## Проверка сохранения данных (Persistence)
-
-Чтобы доказать, что данные сохраняются после перезапуска контейнеров:
-
-1. Зарегистрируйте пользователя и создайте мем (шаги 1 и 3 выше).
-2. Убедитесь, что мем отображается:
-   ```powershell
-   Invoke-RestMethod -Uri "http://localhost:3000/api/memes" -Method Get
-   ```
-3. Остановите контейнеры:
-   ```powershell
-   docker compose down
-   ```
-4. Запустите их заново:
-   ```powershell
-   docker compose up -d
-   ```
-5. Подождите 10-15 секунд и снова запросите мемы:
-   ```powershell
-   Invoke-RestMethod -Uri "http://localhost:3000/api/memes" -Method Get
-   ```
-
-**Результат:** Данные успешно вернулись, так как они хранятся в именованном volume `db_data`, который не удаляется при обычной команде `docker compose down`.
-
-## Просмотр логов
-
-Просмотр последних строк логов всех сервисов:
-
-```powershell
-docker compose logs --tail=20
-```
-
-Следить за логами в реальном времени (для выхода нажмите `Ctrl+C`):
-
-```powershell
-docker compose logs -f
-```
-
-Логи только API или только базы данных:
-
-```powershell
-docker compose logs api
-docker compose logs db
+my_project_DevOps/
+├── public/                  # фронтенд (раздаётся memes-service)
+├── services/
+│   ├── auth-service/        # Dockerfile, server.js, routes/, middleware/
+│   ├── memes-service/       # Dockerfile, server.js, routes/, middleware/
+│   └── stats-service/       # Dockerfile, server.js, routes/
+├── init-db.sql              # общая схема БД
+├── docker-compose.yml
+├── verify.ps1               # сценарий проверки для защиты
+├── ARCHITECTURE.md          # C4-диаграммы
+└── README.md
 ```

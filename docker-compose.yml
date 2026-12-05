@@ -1,30 +1,64 @@
 services:
-  api:
-    build: ./server
-    container_name: memehub-api
+  auth-service:
+    build: ./services/auth-service
     ports:
-      - "3000:3000"
-    volumes:
-      - ./public:/public:ro
+      - "3001:3001"
     environment:
-      PORT: "3000"
+      PORT: "3001"
       DB_HOST: db
       DB_PORT: "5432"
       DB_NAME: memehub
       DB_USER: postgres
       DB_PASSWORD: postgres123
       JWT_SECRET: super-secret-key-docker
-      FRONTEND_URL: http://localhost:3000
     depends_on:
       db:
         condition: service_healthy
     networks:
       - memehub-network
-    restart: unless-stopped
+
+  memes-service:
+    build: ./services/memes-service
+    ports:
+      - "3002:3002"
+    environment:
+      PORT: "3002"
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: memehub
+      DB_USER: postgres
+      DB_PASSWORD: postgres123
+      JWT_SECRET: super-secret-key-docker
+      STATS_SERVICE_URL: http://stats-service:3003
+    volumes:
+      - ./public:/app/public:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      stats-service:
+        condition: service_started
+    networks:
+      - memehub-network
+
+  stats-service:
+    build: ./services/stats-service
+    ports:
+      - "3003:3003"
+    environment:
+      PORT: "3003"
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: memehub
+      DB_USER: postgres
+      DB_PASSWORD: postgres123
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - memehub-network
 
   db:
     image: postgres:16
-    container_name: memehub-db
     environment:
       POSTGRES_DB: memehub
       POSTGRES_USER: postgres
@@ -33,7 +67,7 @@ services:
       - "5432:5432"
     volumes:
       - db_data:/var/lib/postgresql/data
-      - ./server/init-db.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./init-db.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d memehub"]
       interval: 10s
@@ -41,7 +75,6 @@ services:
       retries: 5
     networks:
       - memehub-network
-    restart: unless-stopped
 
 volumes:
   db_data:
